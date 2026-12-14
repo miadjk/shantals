@@ -736,8 +736,7 @@ function useStoreValue() {
 
   /* ========================================================== BENTA SLOT === */
 
-  const listSlot = (slotId: ID, price: Cents) =>
-    run(`slot:${slotId}`, (d, ix) => {
+  const listBody = (slotId: ID, price: Cents) => (d: DB, ix: Index): Outcome => {
       const blockers = saleBlockers(d, ix, slotId);
       if (blockers.length) {
         if (blockers.some((b) => b.includes("already been sold"))) {
@@ -760,10 +759,10 @@ function useStoreValue() {
       d.sales.unshift(sale);
       audit(d, "list", "Slot sale", `Listed ${ix.group.get(s.groupId)!.name} position ${s.position} for ${formatPeso(price)}`, { entityId: sale.id });
       return { ok: true, next: d, id: sale.id, toast: { title: "Slot listed", description: `Available for ${formatPeso(price)}.` } };
-    });
+    };
+  const listSlot = (slotId: ID, price: Cents) => run(`slot:${slotId}`, listBody(slotId, price));
 
-  const reserveSale = (saleId: ID, buyerId: ID) =>
-    run(`sale:${saleId}`, (d, ix) => {
+  const reserveBody = (saleId: ID, buyerId: ID) => (d: DB, ix: Index): Outcome => {
       const sale = d.sales.find((x) => x.id === saleId);
       if (!sale) return fail("Sale not found.");
       if (sale.status !== "Available") return fail(`This sale is ${sale.status}; only Available slots can be reserved.`);
@@ -775,10 +774,10 @@ function useStoreValue() {
       sale.reservedAt = todayISO();
       audit(d, "reserve", "Slot sale", `Reserved slot for ${b.fullName}`, { entityId: saleId, before: { status: "Available" }, after: { status: "Reserved", buyer: b.fullName } });
       return { ok: true, next: d, toast: { title: "Slot reserved", description: `Waiting for ${b.fullName}'s payment.` } };
-    });
+    };
+  const reserveSale = (saleId: ID, buyerId: ID) => run(`sale:${saleId}`, reserveBody(saleId, buyerId));
 
-  const recordTransfer = (saleId: ID, input: MoneyIn) =>
-    run(`sale:${saleId}`, (d, ix) => {
+  const transferBody = (saleId: ID, input: MoneyIn) => (d: DB, ix: Index): Outcome => {
       const sale = d.sales.find((x) => x.id === saleId);
       if (!sale) return fail("Sale not found.");
       const s = d.slots.find((x) => x.id === sale.slotId)!;
@@ -829,19 +828,13 @@ function useStoreValue() {
         sourceType: "sale",
         sourceId: sale.id,
       });
+      // The buyer only receives the payout. The seller keeps paying every contribution of the slot.
       const seller = s.holderId;
       s.holderId = sale.buyerId;
-      let moved = 0;
-      for (const c of d.contributions) {
-        if (c.slotId === s.id && c.dueDate >= input.date && ix.cStatus.get(c.id) !== "Paid" && c.payerId === seller) {
-          c.payerId = sale.buyerId;
-          moved++;
-        }
-      }
       sale.status = "Transferred";
       sale.transferredAt = input.date;
       sale.buyerPaymentId = pay.id;
-      audit(d, "transfer", "Slot sale", `Recorded ${name(ix, sale.buyerId)}'s ${formatPeso(input.amount)} and transferred ${label} from ${name(ix, seller)} (${moved} future contribution(s) moved)`, {
+      audit(d, "transfer", "Slot sale", `Recorded ${name(ix, sale.buyerId)}'s ${formatPeso(input.amount)} and transferred ${label} from ${name(ix, seller)} (seller keeps paying the contributions)`, {
         entityId: sale.id,
         before: { holder: name(ix, seller), status: "Reserved" },
         after: { holder: name(ix, sale.buyerId), status: "Transferred" },
@@ -849,12 +842,12 @@ function useStoreValue() {
       return {
         ok: true,
         next: d,
-        toast: { title: "Benta Slot transferred", description: `${name(ix, sale.buyerId)} now holds ${label}. Seller proceeds are not yet paid.` },
+        toast: { title: "Benta Slot transferred", description: `${name(ix, sale.buyerId)} will receive the payout of ${label}. ${name(ix, seller)} keeps paying the contributions.` },
       };
-    });
+    };
+  const recordTransfer = (saleId: ID, input: MoneyIn) => run(`sale:${saleId}`, transferBody(saleId, input));
 
-  const markSellerPaid = (saleId: ID, input: { date: ISODate; method: PaymentMethod; reference?: string }) =>
-    run(`sale:${saleId}`, (d, ix) => {
+  const sellerPaidBody = (saleId: ID, input: { date: ISODate; method: PaymentMethod; reference?: string }) => (d: DB, ix: Index): Outcome => {
       const sale = d.sales.find((x) => x.id === saleId);
       if (!sale) return fail("Sale not found.");
       if (sale.status !== "Transferred" && sale.status !== "Completed") return fail("Seller proceeds can be paid only after the transfer.");
@@ -876,7 +869,42 @@ function useStoreValue() {
       });
       audit(d, "seller_paid", "Slot sale", `Paid ${name(ix, sale.sellerId)} ${formatPeso(sale.price)} seller proceeds`, { entityId: sale.id });
       return { ok: true, next: d, toast: { title: "Seller marked paid", description: `${formatPeso(sale.price)} to ${name(ix, sale.sellerId)}.` } };
+    };
+  const markSellerPaid = (saleId: ID, input: { date: ISODate; method: PaymentMethod; reference?: string }) => run(`sale:${saleId}`, sellerPaidBody(saleId, input));
+
+  type SaleSteps = { buyerId?: ID | null; buyerPaid?: MoneyIn | null; sellerPaid?: { date: ISODate; method: PaymentMethod; reference?: string } | null };
+
+  /** Runs whatever is left of a sale: reserve for the buyer, record the buyer's payment, pay the seller. All or nothing. */
+  const continueSale = (d: DB, saleId: ID, input: SaleSteps, first?: Outcome): Outcome => {
+    let last: Outcome | undefined = first;
+    const sale = () => d.sales.find((x) => x.id === saleId)!;
+    if (input.buyerId && sale().status === "Available") {
+      last = reserveBody(saleId, input.buyerId)(d, buildIndex(d, todayISO()));
+      if (!last.ok) return { ...last, next: undefined };
+    }
+    if (input.buyerPaid && sale().status === "Reserved") {
+      last = transferBody(saleId, input.buyerPaid)(d, buildIndex(d, todayISO()));
+      if (!last.ok) return { ...last, next: undefined };
+    }
+    if (input.sellerPaid && (sale().status === "Transferred" || sale().status === "Completed") && !sale().sellerPaid) {
+      const paid = sellerPaidBody(saleId, input.sellerPaid)(d, buildIndex(d, todayISO()));
+      if (!paid.ok) return { ...paid, next: undefined };
+      last = last?.ok ? { ...last, next: d, toast: { title: "Slot sold", description: `${last.toast?.description ?? ""} Seller proceeds paid.`.trim() } } : paid;
+    }
+    if (!last) return fail("Nothing to save.");
+    return last.ok ? { ...last, id: saleId } : last;
+  };
+
+  /** One form for the whole sale: list the slot and, when given, the buyer, their payment and the seller's proceeds. */
+  const sellSlot = (slotId: ID, input: { price: Cents } & SaleSteps) =>
+    run(`slot:${slotId}`, (d) => {
+      const listed = listBody(slotId, input.price)(d, buildIndex(d, todayISO()));
+      if (!listed.ok || !input.buyerId) return listed;
+      return continueSale(d, listed.id!, input, listed);
     });
+
+  /** Finish a sale that was listed or reserved earlier. */
+  const completeSale = (saleId: ID, input: SaleSteps) => run(`sale:${saleId}`, (d) => continueSale(d, saleId, input));
 
   const cancelSale = (saleId: ID, reason: string) =>
     run(`sale:${saleId}`, (d) => {
@@ -897,7 +925,7 @@ function useStoreValue() {
       const sale = d.sales.find((x) => x.id === saleId);
       if (!sale) return fail("Sale not found.");
       if (sale.status !== "Transferred") return fail(sale.status === "Completed" ? "The payout was already released to the buyer; this sale can no longer be reversed." : "Only transferred sales can be reversed.", "Reversal blocked");
-      if (input.reason.trim().length < 10) return fail("Explain the reason for the reversal (at least 10 characters).", "Reversal blocked");
+      if (input.reason.trim().length < 5) return fail("Type a reason for the reversal.", "Reversal blocked");
       if (input.refund < 0 || input.repaid < 0) return fail("Amounts cannot be negative.", "Reversal blocked");
       if (sale.sellerPaid && input.repaid <= 0) return fail("The seller was already paid. Record how much the seller repaid before reversing.", "Reversal blocked");
       if (!validDate(input.date)) return fail("Enter the settlement date.", "Reversal blocked");
@@ -908,8 +936,9 @@ function useStoreValue() {
       if (input.repaid > 0)
         addLedger(d, { date: input.date, category: "Adjustment", direction: "in", amount: input.repaid, personId: sale.sellerId, groupId: g.id, slotId: s.id, description: `Seller repayment · reversal of ${g.name} position ${s.position}`, sourceType: "sale", sourceId: sale.id });
       s.holderId = sale.sellerId;
+      // Older records may have moved contributions to the buyer: hand them back to the seller.
       for (const c of d.contributions)
-        if (c.slotId === s.id && c.dueDate >= (sale.transferredAt ?? "") && ix.cStatus.get(c.id) !== "Paid" && c.payerId === sale.buyerId) c.payerId = sale.sellerId;
+        if (c.slotId === s.id && ix.cStatus.get(c.id) !== "Paid" && c.payerId === sale.buyerId) c.payerId = sale.sellerId;
       sale.status = "Cancelled";
       sale.reversed = { reason: input.reason.trim(), at: new Date().toISOString(), refunded: input.refund, repaid: input.repaid };
       audit(d, "reverse", "Slot sale", `Reversed transfer of ${g.name} position ${s.position}: ${input.reason.trim()} (refund ${formatPeso(input.refund)}, seller repaid ${formatPeso(input.repaid)})`, {
@@ -988,6 +1017,8 @@ function useStoreValue() {
       releasePayout,
       voidPayoutRelease,
       listSlot,
+      sellSlot,
+      completeSale,
       reserveSale,
       recordTransfer,
       markSellerPaid,

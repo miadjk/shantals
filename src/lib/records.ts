@@ -69,7 +69,8 @@ export function resyncGroup(d: DB, groupId: ID, id: (p: string) => ID = newId) {
           ex.amountDue = g.contribution;
         }
       } else if (s.holderId) {
-        d.contributions.push({ id: id("CON"), slotId: s.id, groupId, period: i + 1, dueDate: calc.dueDates[i], amountDue: g.contribution, payerId: s.holderId });
+        // The original member always pays, even after the slot's payout was sold.
+        d.contributions.push({ id: id("CON"), slotId: s.id, groupId, period: i + 1, dueDate: calc.dueDates[i], amountDue: g.contribution, payerId: s.originalMemberId ?? s.holderId });
       }
     }
     const extra = new Set(mine.filter((c) => c.period > calc.periods && !paidIds.has(c.id)).map((c) => c.id));

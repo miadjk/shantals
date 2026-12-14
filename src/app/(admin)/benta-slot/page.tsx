@@ -4,17 +4,18 @@ import { ArrowLeftRight, ArrowRight, BadgeCheck, Ban, ChevronDown, HandCoins, Ro
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
-import { ReserveModal, ReverseModal, SellerPaidModal, TransferModal } from "@/components/flows/benta";
+import { FinishSaleModal, ReverseModal, SellerPaidModal } from "@/components/flows/benta";
 import { useFlows } from "@/components/flows/flows-provider";
 import { ConfirmDialog } from "@/components/ui/modal";
-import { Avatar, Badge, Button, Card, EmptyState, PageHeader, StatCard, StatusBadge, Table, Tabs, Td, Th, Tr } from "@/components/ui/primitives";
+import { Badge, Button, Card, EmptyState, PageHeader, StatCard, StatusBadge, Tabs } from "@/components/ui/primitives";
 import { PageSkeleton } from "@/components/ui/skeleton";
-import { saleBlockers, takeoverContributions } from "@/lib/domain";
+import { takeoverContributions } from "@/lib/domain";
 import { cn, formatDate, formatPeso } from "@/lib/format";
 import { useData } from "@/lib/store";
+import { SectionTabs } from "@/components/layout/section-tabs";
 import type { SaleStatus, SlotSale } from "@/lib/types";
 
-type Tab = "active" | SaleStatus | "eligible";
+type Tab = "active" | SaleStatus;
 
 
 export default function BentaPage() {
@@ -31,22 +32,19 @@ function Benta() {
   const focus = useSearchParams().get("focus");
   const [tab, setTab] = useState<Tab>("active");
   const [open, setOpen] = useState<string | null>(focus);
-  const [reserve, setReserve] = useState<SlotSale | null>(null);
-  const [transfer, setTransfer] = useState<SlotSale | null>(null);
+  const [finish, setFinish] = useState<SlotSale | null>(null);
   const [sellerPaid, setSellerPaid] = useState<SlotSale | null>(null);
   const [reverse, setReverse] = useState<SlotSale | null>(null);
   const [cancel, setCancel] = useState<SlotSale | null>(null);
 
   const view = useMemo(() => {
     if (!data) return null;
-    const { db, idx } = data;
+    const { db } = data;
     const sales = [...db.sales].sort((a, b) => (b.reservedAt ?? b.listedAt).localeCompare(a.reservedAt ?? a.listedAt));
     const count = (s: SaleStatus) => sales.filter((x) => x.status === s).length;
-    const eligible = db.slots.filter((s) => saleBlockers(db, idx, s.id).length === 0);
     return {
       sales,
       count,
-      eligible,
       pending: sales.filter((s) => (s.status === "Transferred" || s.status === "Completed") && !s.sellerPaid),
       active: sales.filter((s) => s.status === "Available" || s.status === "Reserved" || s.status === "Transferred" || ((s.status === "Completed") && !s.sellerPaid)),
     };
@@ -54,19 +52,20 @@ function Benta() {
 
   if (!data || !view) return <PageSkeleton cols={7} />;
   const { db, idx, actions } = data;
-  const list = tab === "active" ? view.active : tab === "eligible" ? [] : view.sales.filter((s) => s.status === tab);
+  const list = tab === "active" ? view.active : view.sales.filter((s) => s.status === tab);
 
   return (
     <div>
       <PageHeader
         title="Benta Slot Management"
-        description="A member sells a future payout for cash now. The slot is sold, not the person: the buyer takes the payout and every contribution due from the transfer date."
+        description="A member sells a future payout for cash now. The buyer receives the payout; the seller keeps paying the contributions."
         actions={
           <Button icon={Tag} onClick={() => flows.sellSlot()}>
             Sell a Slot
           </Button>
         }
       />
+      <SectionTabs section="benta" />
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Available" icon={Tag} value={view.count("Available")} />
@@ -88,58 +87,11 @@ function Benta() {
           onChange={setTab}
           tabs={[
             { value: "active", label: "Needs action", count: view.active.length },
-            { value: "eligible", label: "Eligible slots", count: view.eligible.length },
             { value: "Cancelled", label: "Cancelled", count: view.count("Cancelled") },
           ]}
         />
-        {tab === "eligible" ? (
-          view.eligible.length === 0 ? (
-            <EmptyState icon={Tag} title="No eligible slots" description="A slot is eligible when its payout is in the future, it was never sold, the group is Active or Full, and the seller has no arrears." />
-          ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Holder</Th>
-                  <Th>Group · position</Th>
-                  <Th>Payout</Th>
-                  <Th align="right">Buyer takes over</Th>
-                  <Th />
-                </tr>
-              </thead>
-              <tbody>
-                {view.eligible.map((s) => {
-                  const po = idx.payoutBySlot.get(s.id)!;
-                  const take = takeoverContributions(idx, s.id, data.today);
-                  return (
-                    <Tr key={s.id}>
-                      <Td>
-                        <div className="flex items-center gap-2.5">
-                          <Avatar name={idx.person.get(s.holderId!)!.fullName} size="sm" />
-                          {idx.person.get(s.holderId!)!.fullName}
-                        </div>
-                      </Td>
-                      <Td>
-                        {idx.group.get(s.groupId)!.name} · {s.position}
-                      </Td>
-                      <Td className="text-[13px]">
-                        {formatPeso(po.scheduledAmount)} on {formatDate(po.scheduledDate)}
-                      </Td>
-                      <Td align="right">
-                        {take.length} period(s) · {formatPeso(take.reduce((a, c) => a + c.amountDue, 0))}
-                      </Td>
-                      <Td align="right">
-                        <Button size="sm" icon={Tag} onClick={() => flows.sellSlot(s.id)}>
-                          Sell this Slot
-                        </Button>
-                      </Td>
-                    </Tr>
-                  );
-                })}
-              </tbody>
-            </Table>
-          )
-        ) : list.length === 0 ? (
-          <EmptyState icon={ShoppingBag} title="Nothing here" description="Sales that need your action show up in this list." />
+        {list.length === 0 ? (
+          <EmptyState icon={ShoppingBag} title="Nothing here" action={<Button size="sm" icon={Tag} onClick={() => flows.sellSlot()}>Sell a Slot</Button>} />
         ) : (
           <ul className="divide-y divide-line">
             {list.map((sale) => {
@@ -150,9 +102,9 @@ function Benta() {
               const buyer = sale.buyerId ? idx.person.get(sale.buyerId) : null;
               const expanded = open === sale.id;
               const purchase = db.payments.find((p) => p.id === sale.buyerPaymentId);
-              const buyerContribs = (idx.contributionsBySlot.get(s.id) ?? []).filter((c) => c.payerId === sale.buyerId);
-              const buyerPaid = buyerContribs.reduce((a, c) => a + Math.min(idx.paid.get(c.id) ?? 0, c.amountDue), 0);
-              const buyerOwes = buyerContribs.reduce((a, c) => a + c.amountDue, 0) - buyerPaid;
+              const sellerContribs = sale.transferredAt ? (idx.contributionsBySlot.get(s.id) ?? []).filter((c) => c.payerId === sale.sellerId && c.dueDate >= sale.transferredAt!) : [];
+              const sellerContribPaid = sellerContribs.reduce((a, c) => a + Math.min(idx.paid.get(c.id) ?? 0, c.amountDue), 0);
+              const sellerOwes = sellerContribs.reduce((a, c) => a + c.amountDue, 0) - sellerContribPaid;
               const preview = sale.status === "Available" || sale.status === "Reserved" ? takeoverContributions(idx, s.id, data.today) : [];
               return (
                 <li key={sale.id} className={cn("transition-colors", focus === sale.id && "animate-flash")}>
@@ -175,13 +127,13 @@ function Benta() {
                     </button>
                     <div className="flex flex-wrap gap-2 pl-7 lg:pl-0">
                       {sale.status === "Available" && (
-                        <Button size="sm" icon={UserCheck} onClick={() => setReserve(sale)}>
-                          Reserve
+                        <Button size="sm" icon={UserCheck} onClick={() => setFinish(sale)}>
+                          Add buyer
                         </Button>
                       )}
                       {sale.status === "Reserved" && (
-                        <Button size="sm" icon={ArrowLeftRight} onClick={() => setTransfer(sale)}>
-                          Record &amp; Transfer
+                        <Button size="sm" icon={ArrowLeftRight} onClick={() => setFinish(sale)}>
+                          Record buyer payment
                         </Button>
                       )}
                       {(sale.status === "Available" || sale.status === "Reserved") && (
@@ -210,14 +162,14 @@ function Benta() {
                     <div className="animate-fade-in border-t border-line bg-slate-50/50 px-4 py-4 sm:px-5">
                       {preview.length > 0 && (
                         <p className="mb-3 text-[13px] text-muted">
-                          If transferred today, the buyer takes over {preview.length} contribution(s): {preview.map((c) => formatDate(c.dueDate)).join(", ")}.
+                          After the transfer the seller keeps paying {preview.length} contribution(s): {preview.map((c) => formatDate(c.dueDate)).join(", ")}.
                         </p>
                       )}
                       <p className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">Four separate money records</p>
                       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                         <Record title="1 · Buyer's slot purchase" dir="in" amount={purchase && !purchase.voided ? purchase.amount : null} note={purchase ? `${formatDate(purchase.dateReceived)} · ${purchase.method}${purchase.reference ? ` · ${purchase.reference}` : ""}` : "Not yet received"} />
                         <Record title="2 · Seller proceeds" dir="out" amount={sale.sellerPaid ? sale.price : null} note={sale.sellerPaid ? `Paid ${formatDate(sale.sellerPaid.date)} · ${sale.sellerPaid.method}` : sale.status === "Transferred" || sale.status === "Completed" ? "Not yet paid" : "After transfer"} />
-                        <Record title="3 · Buyer contributions" dir="in" amount={buyer && buyerContribs.length ? buyerPaid : null} note={buyerContribs.length ? `${formatPeso(buyerOwes)} still owed by buyer` : "After transfer"} />
+                        <Record title="3 · Seller contributions" dir="in" amount={buyer && sellerContribs.length ? sellerContribPaid : null} note={sellerContribs.length ? `${formatPeso(sellerOwes)} still owed by seller` : "After transfer"} />
                         <Record title="4 · Payout to buyer" dir="out" amount={po.release && po.release.recipientId === sale.buyerId ? po.release.amount : null} note={po.release ? `Released ${formatDate(po.release.date)}` : `Scheduled ${formatDate(po.scheduledDate)}`} />
                       </div>
                       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
@@ -239,8 +191,7 @@ function Benta() {
         )}
       </Card>
 
-      <ReserveModal sale={reserve} onClose={() => setReserve(null)} onAddPerson={() => flows.addPerson()} />
-      <TransferModal sale={transfer} onClose={() => setTransfer(null)} />
+      <FinishSaleModal sale={finish} onClose={() => setFinish(null)} onAddPerson={(cb) => flows.addPerson(cb)} />
       <SellerPaidModal sale={sellerPaid} onClose={() => setSellerPaid(null)} />
       <ReverseModal sale={reverse} onClose={() => setReverse(null)} />
       <ConfirmDialog

@@ -238,8 +238,7 @@ export function createSeed(): DB {
       sellerPaid: { date: sellerPaidOn, method: "GCash", reference: "GC7741388", at: at(sellerPaidOn, 13) },
     });
     s.holderId = P.ben;
-    const paidIds = new Set(d.payments.flatMap((p) => p.allocations.map((a) => a.contributionId)));
-    for (const c of d.contributions) if (c.slotId === s.id && c.dueDate >= transferred && !paidIds.has(c.id)) c.payerId = P.ben;
+    // The seller (Maria) keeps paying the contributions; Ben only receives the payout.
     ledger({ date: transferred, category: "Slot purchase", direction: "in", amount: price, personId: P.ben, groupId: gA.id, slotId: s.id, description: "Benta Slot purchase · Group A position 8", sourceType: "sale", sourceId: saleId });
     ledger({ date: sellerPaidOn, category: "Seller proceeds", direction: "out", amount: price, personId: P.maria, groupId: gA.id, slotId: s.id, description: "Seller proceeds · Group A position 8", sourceType: "sale", sourceId: saleId });
     log(listed, "Benta Slot", "list", "Slot sale", `Listed Group A position 8 for ${formatPeso(price)}`, { entityId: saleId, personId: P.maria, groupId: gA.id, amount: price });

@@ -141,7 +141,6 @@ export default function GroupPage() {
             { label: "Frequency", value: g.frequency === "weekly" ? "Weekly" : "Monthly" },
             { label: "Total per member", value: formatPeso(calc.totalPerSlot) },
             { label: "Expected collections", value: formatPeso(calc.expectedTotal) },
-            { label: "Admin fee per payout", value: formatPeso(g.adminFee) },
           ]}
         />
       </Card>

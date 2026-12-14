@@ -276,11 +276,11 @@ export function sellerArrears(db: DB, idx: Index, slotId: ID): Contribution[] {
   const s = idx.slot.get(slotId);
   if (!s) return [];
   return (idx.contributionsBySlot.get(slotId) ?? []).filter(
-    (c) => c.payerId === s.holderId && c.dueDate < idx.today && idx.cStatus.get(c.id) !== "Paid"
+    (c) => c.payerId === (s.originalMemberId ?? s.holderId) && c.dueDate < idx.today && idx.cStatus.get(c.id) !== "Paid"
   );
 }
 
-/** Contributions a buyer would take over if the transfer happened on `date`. */
+/** Contributions still to be paid from `date` on. The seller keeps paying these after a Benta Slot transfer. */
 export function takeoverContributions(idx: Index, slotId: ID, date: ISODate): Contribution[] {
   return (idx.contributionsBySlot.get(slotId) ?? []).filter(
     (c) => c.dueDate >= date && idx.cStatus.get(c.id) !== "Paid"
@@ -388,7 +388,7 @@ function deriveAlerts(db: DB, idx: Index): Alert[] {
         key: `sale-reserved:${sale.id}`,
         severity: "warning",
         title: "Reserved slot waiting for buyer payment",
-        description: `${name(sale.buyerId)} reserved ${label}. Record & Transfer once the buyer's payment arrives, or cancel the reservation.`,
+        description: `${name(sale.buyerId)} reserved ${label}. Click Record buyer payment once they pay, or cancel the reservation.`,
         module: "Benta Slot",
         href: `/benta-slot?focus=${sale.id}`,
         recordLabel: label,
@@ -410,15 +410,12 @@ function deriveAlerts(db: DB, idx: Index): Alert[] {
       });
     }
     if (sale.status === "Transferred" && sale.transferredAt) {
-      const wrong = (idx.contributionsBySlot.get(s.id) ?? []).filter(
-        (c) => c.dueDate >= sale.transferredAt! && idx.cStatus.get(c.id) !== "Paid" && c.payerId !== sale.buyerId
-      );
-      if (wrong.length || s.holderId !== sale.buyerId) {
+      if (s.holderId !== sale.buyerId) {
         out.push({
           key: `sale-integrity:${sale.id}`,
           severity: "critical",
-          title: "Original member still assigned obligations after transfer",
-          description: `${label} was transferred to ${name(sale.buyerId)}, but ${wrong.length} future contribution(s) or the payout still point to someone else. Review the slot before releasing any money.`,
+          title: "Payout not pointing to the buyer",
+          description: `${label} was transferred to ${name(sale.buyerId)}, but the payout still points to someone else. Review the slot before releasing any money.`,
           module: "Benta Slot",
           href: `/groups/${g.id}`,
           recordLabel: label,

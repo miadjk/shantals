@@ -7,6 +7,7 @@ import { PaymentsTable } from "@/components/payments-table";
 import { Button, Card, Input, PageHeader, SearchInput, Select } from "@/components/ui/primitives";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { centsPlain, downloadCSV } from "@/lib/ledger";
+import { SectionTabs } from "@/components/layout/section-tabs";
 import { useData } from "@/lib/store";
 
 export default function PaymentHistoryPage() {
@@ -76,6 +77,7 @@ function PaymentHistory() {
           </Button>
         }
       />
+      <SectionTabs section="payments" />
       <Card className="overflow-hidden">
         <div className="flex flex-col gap-2 border-b border-line p-3 sm:p-4 lg:flex-row lg:flex-wrap lg:items-center">
           <SearchInput value={q} onChange={setQ} placeholder="Search by name" className="lg:w-72" />

@@ -48,7 +48,7 @@ export default function PersonPage() {
 
   const { idx, actions, today } = data;
   const { p, s } = view;
-  const held = view.slots.filter((x) => x.holderId === id);
+  const held = view.slots.filter((x) => x.holderId === id || x.originalMemberId === id);
   const soldSlots = view.slots.filter((x) => x.holderId !== id);
   const canDelete = !view.slots.length && !view.payments.length && !view.sold.length && !view.bought.length;
 
@@ -148,7 +148,7 @@ export default function PersonPage() {
                 const bal = mine.reduce((a, c) => a + remainingOn(idx, c), 0);
                 const od = mine.filter((c) => idx.cStatus.get(c.id) === "Overdue").length;
                 const ps = slotPaymentStatus(idx, sl.id);
-                const joined = slotJoinedAt(data.db, idx, sl);
+                const joined = sl.holderId === id ? slotJoinedAt(data.db, idx, sl) : (sl.joinedAt ?? g.createdAt);
                 const bought = sl.originalMemberId !== id;
                 return (
                   <Card key={sl.id} className="flex flex-col">
@@ -162,6 +162,7 @@ export default function PersonPage() {
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <StatusBadge status={ps.status} />
                         {bought && <Badge tone="violet">Bought via Benta Slot</Badge>}
+                        {sl.originalMemberId === id && sl.holderId !== id && <Badge tone="violet">Payout sold</Badge>}
                       </div>
                     </div>
                     <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5 px-4 py-3 text-[13px]">
@@ -188,6 +189,7 @@ export default function PersonPage() {
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span>
                               Position {sl.position} · {formatDate(po.scheduledDate)} · <span className="num">{formatPeso(po.scheduledAmount)}</span>
+                              {sl.holderId !== id && <> · goes to {idx.person.get(sl.holderId ?? "")?.fullName}</>}
                             </span>
                             <StatusBadge status={idx.pStatus.get(po.id)!} />
                           </span>
@@ -259,7 +261,7 @@ export default function PersonPage() {
                   </Link>
                 </span>
               ))}
-              . Their earlier payments stay on their record.
+              . The buyer receives the payout; this member keeps paying the contributions.
             </p>
           )}
         </div>

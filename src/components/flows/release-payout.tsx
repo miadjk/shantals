@@ -3,7 +3,7 @@
 import { AlertTriangle, CalendarCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { arrearsInGroup, remainingOn } from "@/lib/domain";
-import { centsToInput, cn, formatDate, formatPeso, parsePeso, relativeDays, todayISO } from "@/lib/format";
+import { centsToInput, formatDate, formatPeso, parsePeso, relativeDays, todayISO } from "@/lib/format";
 import { useData } from "@/lib/store";
 import type { ID, PaymentMethod } from "@/lib/types";
 import { Modal } from "@/components/ui/modal";
@@ -16,8 +16,6 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("GCash");
   const [reference, setReference] = useState("");
-  const [deduct, setDeduct] = useState<"full" | "deduct">("full");
-  const [step, setStep] = useState<"form" | "review">("form");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,8 +26,6 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
     setDate(todayISO());
     setMethod(data?.db.settings.paymentMethods[0] ?? "GCash");
     setReference("");
-    setDeduct("full");
-    setStep("form");
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, presetPayoutId]);
@@ -47,7 +43,8 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
     return { po, slot, group, arrears, arrearsTotal, holder: slot.holderId ? idx.person.get(slot.holderId) : null, sale: idx.activeSale.get(slot.id) };
   }, [data, payoutId, date]);
 
-  const expected = ctx ? ctx.po.scheduledAmount - (deduct === "deduct" ? ctx.arrearsTotal : 0) : 0;
+  // The payout is always released in full. Unpaid contributions stay unpaid and are collected separately.
+  const expected = ctx ? ctx.po.scheduledAmount : 0;
   /* eslint-disable react-hooks/set-state-in-effect -- prefill the expected amount */
   useEffect(() => {
     if (ctx) setAmount(centsToInput(expected));
@@ -66,13 +63,10 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
     if (!ctx || cents === null) return;
     setBusy(true);
     setError(null);
-    const r = await actions.releasePayout(ctx.po.id, { amount: cents, date, method, reference, deductArrears: deduct === "deduct" });
+    const r = await actions.releasePayout(ctx.po.id, { amount: cents, date, method, reference, deductArrears: false });
     setBusy(false);
     if (r.ok) onClose();
-    else {
-      setError(r.error);
-      setStep("form");
-    }
+    else setError(r.error);
   }
 
   const formError = !ctx
@@ -89,33 +83,21 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
       onClose={onClose}
       busy={busy}
       size="lg"
-      icon={step === "review" ? Send : CalendarCheck2}
-      title={step === "review" ? "Confirm payout release" : "Mark payout as released"}
-      description={step === "review" ? "Once released, this payout is locked. Mistakes are fixed by voiding and recording again." : "Send the money outside the website first, then record it here."}
+      icon={CalendarCheck2}
+      title="Release Payout"
       footer={
-        step === "form" ? (
-          <>
-            <Button variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button onClick={() => setStep("review")} disabled={!ctx || !!formError}>
-              Review release
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" onClick={() => setStep("form")} disabled={busy}>
-              Edit details
-            </Button>
-            <Button onClick={submit} loading={busy} loadingText="Releasing…" icon={Send}>
-              Mark as Released
-            </Button>
-          </>
-        )
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={!ctx || !!formError} loading={busy} loadingText="Releasing…" icon={Send}>
+            {ctx && cents !== null ? `Release ${formatPeso(cents)}` : "Release payout"}
+          </Button>
+        </>
       }
     >
       {!payoutId ? (
-        <Field label="Choose the payout" required hint="Unreleased payouts, earliest first.">
+        <Field label="Choose the payout" required>
           <div className="scroll-thin max-h-80 overflow-y-auto rounded-lg border border-line">
             {candidates.map((p) => {
               const s = idx.slot.get(p.slotId)!;
@@ -143,7 +125,6 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
           </div>
         </Field>
       ) : ctx ? (
-        step === "form" ? (
           <div className="space-y-4">
             <div className="flex items-center gap-3 rounded-xl border border-line bg-slate-50/60 p-4">
               <Avatar name={ctx.holder?.fullName ?? "?"} />
@@ -177,37 +158,15 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
               </Callout>
             )}
             {ctx.arrearsTotal > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5">
-                <p className="flex items-center gap-2 text-[13px] font-medium text-amber-900">
-                  <AlertTriangle className="size-4" />
-                  {ctx.holder?.fullName} still owes {ctx.arrears.length} contribution(s) in this group: {formatPeso(ctx.arrearsTotal)}
-                </p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {(["full", "deduct"] as const).map((v) => (
-                    <label
-                      key={v}
-                      className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-lg border bg-white p-3 text-[13px] transition",
-                        deduct === v ? "border-primary ring-2 ring-primary/20" : "border-line hover:border-slate-300"
-                      )}
-                    >
-                      <input type="radio" name="deduct" checked={deduct === v} onChange={() => setDeduct(v)} className="mt-0.5 accent-primary" />
-                      <span>
-                        <span className="block font-medium text-ink">{v === "full" ? "Release in full" : "Deduct arrears"}</span>
-                        <span className="text-muted">
-                          {v === "full" ? `Send ${formatPeso(ctx.po.scheduledAmount)}; arrears stay unpaid.` : `Send ${formatPeso(ctx.po.scheduledAmount - ctx.arrearsTotal)}; the arrears are marked Paid by payout deduction.`}
-                        </span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <Callout tone="warning" icon={AlertTriangle}>
+                {ctx.holder?.fullName} still owes {formatPeso(ctx.arrearsTotal)} in this group. The payout is released in full; collect that separately.
+              </Callout>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Amount sent" required hint={`Expected: ${formatPeso(expected)}`} error={cents !== null && cents !== expected ? "Does not match the expected amount; the release will be blocked." : null}>
+              <Field label="Amount sent" required error={cents !== null && cents !== expected ? `Must be ${formatPeso(expected)}.` : null}>
                 <MoneyInput value={amount} onChange={(e) => setAmount(e.target.value)} invalid={cents !== null && cents !== expected} />
               </Field>
-              <Field label="Actual release date" required>
+              <Field label="Date sent" required>
                 <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
               </Field>
               <Field label="Method" required>
@@ -227,39 +186,7 @@ export function ReleasePayoutModal({ open, onClose, presetPayoutId }: { open: bo
               </Callout>
             )}
           </div>
-        ) : (
-          <div className="space-y-3 text-sm">
-            <div className="rounded-xl border border-line bg-slate-50/60 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-muted">Recipient</span>
-                <span className="font-medium">{ctx.holder?.fullName}</span>
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-3">
-                <span className="text-muted">Group · position</span>
-                <span>
-                  {ctx.group.name} · {ctx.slot.position}
-                </span>
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-3">
-                <span className="text-muted">Sent on</span>
-                <span>
-                  {formatDate(date)} via {method}
-                  {reference && ` · ${reference}`}
-                </span>
-              </div>
-              {deduct === "deduct" && ctx.arrearsTotal > 0 && (
-                <div className="mt-2 flex items-center justify-between gap-3">
-                  <span className="text-muted">Arrears deducted</span>
-                  <span className="num">− {formatPeso(ctx.arrearsTotal)}</span>
-                </div>
-              )}
-              <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3">
-                <span className="font-medium">Amount sent</span>
-                <span className="num text-lg font-medium">{formatPeso(cents ?? 0)}</span>
-              </div>
-            </div>
-          </div>
-        )
+
       ) : null}
     </Modal>
   );

@@ -13,7 +13,7 @@ interface Flows {
   recordPayment: (personId?: ID) => void;
   addPerson: (onCreated?: (id: ID) => void) => void;
   editPerson: (p: Person) => void;
-  /** "Add to Another Group" on a member's record */
+  /** "Add to a Group" on a member's record */
   joinGroup: (personId: ID) => void;
   newGroup: () => void;
   releasePayout: (payoutId?: ID) => void;
@@ -59,7 +59,7 @@ export function FlowsProvider({ children }: { children: React.ReactNode }) {
       <GroupFormModal open={group} onClose={() => setGroup(false)} />
       <JoinGroupModal open={join.open} personId={join.personId} onClose={() => setJoin((j) => ({ ...j, open: false }))} />
       <ReleasePayoutModal open={release.open} presetPayoutId={release.payoutId} onClose={() => setRelease((r) => ({ ...r, open: false }))} />
-      <SellSlotModal open={sell.open} presetSlotId={sell.slotId} onClose={() => setSell((s) => ({ ...s, open: false }))} />
+      <SellSlotModal open={sell.open} presetSlotId={sell.slotId} onClose={() => setSell((s) => ({ ...s, open: false }))} onAddPerson={(cb) => addPerson(cb)} />
     </Ctx.Provider>
   );
 }

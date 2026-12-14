@@ -51,7 +51,7 @@ export function JoinGroupModal({ open, onClose, personId }: { open: boolean; onC
       busy={busy}
       size="lg"
       icon={UsersRound}
-      title="Add to Another Group"
+      title="Add to a Group"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>

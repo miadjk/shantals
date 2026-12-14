@@ -1,6 +1,6 @@
 "use client";
 
-import { BadgeCheck, CheckCircle2, History } from "lucide-react";
+import { BadgeCheck, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useRef, useState } from "react";
@@ -12,6 +12,7 @@ import { remainingOn } from "@/lib/domain";
 import { addDays, daysBetween, formatDate, formatPeso, relativeDays } from "@/lib/format";
 import { useData } from "@/lib/store";
 import type { ID } from "@/lib/types";
+import { SectionTabs } from "@/components/layout/section-tabs";
 import { usePaged } from "@/lib/use-list";
 
 type Tab = "overdue" | "due";
@@ -62,17 +63,13 @@ function PaymentApprovals() {
         description="Members send their proof of payment through Messenger. When you see the money in your account, approve it here in one step."
         actions={
           <>
-            <Link href="/payment-history">
-              <Button variant="secondary" icon={History}>
-                Payment History
-              </Button>
-            </Link>
             <Button icon={BadgeCheck} onClick={() => flows.recordPayment()}>
               Approve Payment
             </Button>
           </>
         }
       />
+      <SectionTabs section="payments" />
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
         <div ref={formRef} className="scroll-mt-20 xl:col-span-2">

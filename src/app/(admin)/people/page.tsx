@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useFlows } from "@/components/flows/flows-provider";
-import { Avatar, Badge, Button, Card, Checkbox, EmptyState, PageHeader, Pagination, SearchInput, Select, StatusBadge, Table, Tabs, Td, Th, Tr } from "@/components/ui/primitives";
+import { Avatar, Badge, Button, Card, Checkbox, EmptyState, PageHeader, Pagination, SearchInput, Select, StatusBadge, Table, Td, Th, Tr } from "@/components/ui/primitives";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { SortTh } from "@/components/ui/sort-th";
 import { formatDate, formatPeso } from "@/lib/format";
@@ -13,17 +13,14 @@ import { centsPlain, downloadCSV } from "@/lib/ledger";
 import { useData } from "@/lib/store";
 import { usePaged, useSort } from "@/lib/use-list";
 
-type View = "people" | "memberships";
 type SortKey = "name" | "paid" | "balance" | "next";
 
 export default function PeoplePage() {
   const data = useData();
   const flows = useFlows();
   const router = useRouter();
-  const [view, setView] = useState<View>("people");
   const [q, setQ] = useState("");
   const [group, setGroup] = useState("all");
-  const [tag, setTag] = useState("all");
   const [status, setStatus] = useState("active");
   const [overdueOnly, setOverdueOnly] = useState(false);
   const { sort, toggle } = useSort<SortKey>("name");
@@ -37,9 +34,6 @@ export default function PeoplePage() {
       .filter(({ p, s }) => {
         if (term && !p.fullName.toLowerCase().includes(term)) return false;
         if (status !== "all" && (status === "active") !== p.active) return false;
-        if (tag === "member" && !s.isMember) return false;
-        if (tag === "buyer" && !s.isBuyer) return false;
-        if (tag === "none" && (s.isMember || s.isBuyer)) return false;
         if (overdueOnly && s.overdueCount === 0) return false;
         if (group !== "all" && !db.slots.some((sl) => sl.groupId === group && (sl.holderId === p.id || sl.originalMemberId === p.id))) return false;
         return true;
@@ -58,39 +52,18 @@ export default function PeoplePage() {
       }
     });
     return rows;
-  }, [data, q, group, tag, status, overdueOnly, sort]);
+  }, [data, q, group, status, overdueOnly, sort]);
 
-  const memberRows = useMemo(() => {
-    if (!data) return [];
-    const { db, idx } = data;
-    const term = q.trim().toLowerCase();
-    return db.slots
-      .filter((s) => s.holderId)
-      .map((s) => ({ s, p: idx.person.get(s.holderId!)!, g: idx.group.get(s.groupId)!, sum: idx.slotSummary.get(s.id)! }))
-      .filter(({ s, p, g, sum }) => {
-        if (term && !p.fullName.toLowerCase().includes(term)) return false;
-        if (group !== "all" && g.id !== group) return false;
-        if (status !== "all" && (status === "active") !== p.active) return false;
-        if (overdueOnly && sum.overdueCount === 0) return false;
-        if (tag === "buyer" && s.originalMemberId === s.holderId) return false;
-        if (tag === "member" && s.originalMemberId !== s.holderId) return false;
-        return true;
-      })
-      .sort((a, b) => a.p.fullName.localeCompare(b.p.fullName) || a.g.name.localeCompare(b.g.name));
-  }, [data, q, group, tag, status, overdueOnly]);
 
-  const key = `${view}${q}${group}${tag}${status}${overdueOnly}${sort.key}${sort.dir}`;
+  const key = `${q}${group}${status}${overdueOnly}${sort.key}${sort.dir}`;
   const pp = usePaged(peopleRows, 12, key);
-  const mp = usePaged(memberRows, 12, key);
 
   if (!data) return <PageSkeleton cards={0} cols={7} />;
-  const { db, idx } = data;
+  const { db } = data;
 
   function exportCsv() {
-    if (view === "people")
-      downloadCSV("people.csv", ["Name", "Contact", "Messenger", "Tags", "Status", "Paid", "Balance", "Overdue periods", "Next due"], peopleRows.map(({ p, s }) => [p.fullName, p.contactNumber, p.messengerName, [s.isMember && "Member", s.isBuyer && "Buyer"].filter(Boolean).join(" + "), p.active ? "Active" : "Inactive", centsPlain(s.paid), centsPlain(s.balance), s.overdueCount, s.nextDue ?? ""]));
-    else
-      downloadCSV("memberships.csv", ["Name", "Group", "Slot position", "Contribution", "Paid", "Balance", "Next due", "Overdue periods"], memberRows.map(({ s, p, g, sum }) => [p.fullName, g.name, s.position, centsPlain(g.contribution), centsPlain(sum.paid), centsPlain(sum.balance), sum.nextDue ?? "", sum.overdueCount]));
+    downloadCSV("people.csv", ["Name", "Contact", "Messenger", "Tags", "Status", "Paid", "Balance", "Overdue periods", "Next due"], peopleRows.map(({ p, s }) => [p.fullName, p.contactNumber, p.messengerName, [s.isMember && "Member", s.isBuyer && "Buyer"].filter(Boolean).join(" + "), p.active ? "Active" : "Inactive", centsPlain(s.paid), centsPlain(s.balance), s.overdueCount, s.nextDue ?? ""]));
+
   }
 
   return (
@@ -110,15 +83,6 @@ export default function PeoplePage() {
         }
       />
       <Card className="overflow-hidden">
-        <Tabs
-          className="px-3 sm:px-4"
-          value={view}
-          onChange={setView}
-          tabs={[
-            { value: "people", label: "People", count: peopleRows.length },
-            { value: "memberships", label: "Memberships", count: memberRows.length },
-          ]}
-        />
         <div className="flex flex-col gap-3 border-b border-line p-3 sm:p-4 lg:flex-row lg:items-center">
           <SearchInput value={q} onChange={setQ} placeholder="Search by name" className="lg:w-80" />
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex">
@@ -130,12 +94,6 @@ export default function PeoplePage() {
                 </option>
               ))}
             </Select>
-            <Select value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Filter by tag" className="lg:w-36">
-              <option value="all">All tags</option>
-              <option value="member">Members</option>
-              <option value="buyer">Buyers</option>
-              {view === "people" && <option value="none">No tag yet</option>}
-            </Select>
             <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status" className="lg:w-32">
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
@@ -145,8 +103,7 @@ export default function PeoplePage() {
           <Checkbox label="Overdue only" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} className="lg:ml-auto" />
         </div>
 
-        {view === "people" ? (
-          pp.total === 0 ? (
+        {pp.total === 0 ? (
             <EmptyState icon={Users} title="No people match" description="Try a different search or filter." />
           ) : (
             <>
@@ -232,55 +189,6 @@ export default function PeoplePage() {
               </div>
               <Pagination {...pp} onPage={pp.setPage} />
             </>
-          )
-        ) : mp.total === 0 ? (
-          <EmptyState icon={Users} title="No memberships match" />
-        ) : (
-          <>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Name</Th>
-                  <Th>Group</Th>
-                  <Th align="center">Slot</Th>
-                  <Th align="right">Contribution</Th>
-                  <Th align="right">Paid</Th>
-                  <Th align="right">Balance</Th>
-                  <Th>Next due</Th>
-                  <Th>Status</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {mp.rows.map(({ s, p, g, sum }) => (
-                  <Tr key={s.id} onClick={() => router.push(`/people/${p.id}`)}>
-                    <Td>
-                      <div className="flex items-center gap-2.5">
-                        <Avatar name={p.fullName} size="sm" />
-                        <span>{p.fullName}</span>
-                        {s.originalMemberId !== s.holderId && <Badge tone="violet">Buyer</Badge>}
-                      </div>
-                    </Td>
-                    <Td>
-                      <Link href={`/groups/${g.id}`} onClick={(e) => e.stopPropagation()} className="hover:text-primary-700">
-                        {g.name}
-                      </Link>
-                    </Td>
-                    <Td align="center" className="num">
-                      {s.position}
-                    </Td>
-                    <Td align="right">{formatPeso(g.contribution)}</Td>
-                    <Td align="right">{formatPeso(sum.paid)}</Td>
-                    <Td align="right">{formatPeso(sum.balance)}</Td>
-                    <Td className="text-[13px]">{formatDate(sum.nextDue)}</Td>
-                    <Td>
-                      {sum.overdueCount ? <Badge tone="red" dot>{sum.overdueCount} overdue</Badge> : <StatusBadge status={idx.groupStatus.get(g.id)!} />}
-                    </Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-            <Pagination {...mp} onPage={mp.setPage} />
-          </>
         )}
       </Card>
     </div>

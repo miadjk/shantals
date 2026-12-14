@@ -12,6 +12,7 @@ import { PageSkeleton } from "@/components/ui/skeleton";
 import { addDays, cn, formatDate, formatPeso, relativeDays, todayISO } from "@/lib/format";
 import { useData } from "@/lib/store";
 import type { ID, Payout } from "@/lib/types";
+import { SectionTabs } from "@/components/layout/section-tabs";
 import { usePaged } from "@/lib/use-list";
 
 type Tab = "upcoming" | "delayed" | "released" | "all";
@@ -105,7 +106,6 @@ function Payouts() {
   return (
     <div>
       <PageHeader
-        back={{ href: "/groups", label: "Paluwagan Management" }}
         title="Payout Schedule"
         description="Payout order, dates and the member due each payout. Mark a payout Released with its date and reference. Contributions collected and payouts released are always kept separate."
         actions={
@@ -114,6 +114,7 @@ function Payouts() {
           </Button>
         }
       />
+      <SectionTabs section="groups" />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Scheduled, not released" icon={CalendarClock} value={formatPeso(view.scheduled)} />
         <StatCard label="Payouts released" icon={CalendarCheck2} tone="green" value={formatPeso(view.releasedTotal)} />
@@ -285,7 +286,7 @@ function Payouts() {
                           </Button>
                         ) : holder ? (
                           <Button size="sm" variant={st === "Scheduled" ? "secondary" : "primary"} icon={Send} onClick={() => flows.releasePayout(p.id)}>
-                            Mark as Released
+                            Release payout
                           </Button>
                         ) : null}
                       </Td>

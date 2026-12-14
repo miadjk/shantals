@@ -10,6 +10,7 @@ import { remainingOn } from "@/lib/domain";
 import { formatDate, formatPeso } from "@/lib/format";
 import { centsPlain, downloadCSV } from "@/lib/ledger";
 import { useData } from "@/lib/store";
+import { SectionTabs } from "@/components/layout/section-tabs";
 import { usePaged } from "@/lib/use-list";
 
 /** Buyer Management: everyone who reserved or bought a slot through Benta Slot, one row per purchase. */
@@ -27,6 +28,7 @@ export default function BuyersPage() {
       .map((s) => {
         const slot = idx.slot.get(s.slotId)!;
         const g = idx.group.get(slot.groupId)!;
+        // Buyers pay no contributions; older records may still show some under the buyer's name.
         const mine = (idx.contributionsBySlot.get(slot.id) ?? []).filter((c) => c.payerId === s.buyerId);
         return {
           s,
@@ -83,6 +85,7 @@ export default function BuyersPage() {
           </>
         }
       />
+      <SectionTabs section="benta" />
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Total buyers" icon={ShoppingBag} tone="violet" value={view.buyers} />

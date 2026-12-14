@@ -1,15 +1,13 @@
 "use client";
 
-import { AlertTriangle, Calculator, ChevronDown, UsersRound } from "lucide-react";
+import { AlertTriangle, Calculator, UsersRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { addDays, centsToInput, formatDate, formatPeso, parsePeso, todayISO } from "@/lib/format";
+import { addDays, formatDate, formatPeso, parsePeso, todayISO } from "@/lib/format";
 import { useData } from "@/lib/store";
-import type { Frequency, GroupManualStatus } from "@/lib/types";
+import type { Frequency } from "@/lib/types";
 import { Modal } from "@/components/ui/modal";
 import { Button, Callout, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui/primitives";
-
-const STATUSES: GroupManualStatus[] = ["Open", "Active", "Completed"];
 
 const blank = () => ({
   name: "",
@@ -17,8 +15,6 @@ const blank = () => ({
   contribution: "",
   frequency: "weekly" as Frequency,
   startDate: addDays(todayISO(), 7),
-  status: "" as GroupManualStatus | "",
-  adminFee: "0",
 });
 
 /**
@@ -30,7 +26,6 @@ export function GroupFormModal({ open, onClose }: { open: boolean; onClose: () =
   const data = useData();
   const router = useRouter();
   const [f, setF] = useState(blank);
-  const [showMore, setShowMore] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -39,8 +34,7 @@ export function GroupFormModal({ open, onClose }: { open: boolean; onClose: () =
   useEffect(() => {
     if (!open || !data) return;
     const s = data.db.settings;
-    setF({ ...blank(), frequency: s.defaultFrequency, adminFee: centsToInput(s.defaultAdminFee) });
-    setShowMore(false);
+    setF({ ...blank(), frequency: s.defaultFrequency });
     setErrors({});
     setServerError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,7 +42,6 @@ export function GroupFormModal({ open, onClose }: { open: boolean; onClose: () =
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const contribution = parsePeso(f.contribution);
-  const adminFee = parsePeso(f.adminFee || "0");
 
   if (!data) return null;
 
@@ -61,9 +54,7 @@ export function GroupFormModal({ open, onClose }: { open: boolean; onClose: () =
     else if (data!.db.groups.some((g) => g.name.toLowerCase() === f.name.trim().toLowerCase())) e.name = "A group with this name already exists.";
     if (!contribution) e.contribution = "Enter the contribution amount.";
     if (!f.startDate) e.startDate = "Choose the start date.";
-    if (adminFee === null || adminFee < 0) e.adminFee = "Enter a valid amount, or 0.";
     setErrors(e);
-    if (e.adminFee) setShowMore(true);
     return !Object.keys(e).length;
   }
 
@@ -77,9 +68,8 @@ export function GroupFormModal({ open, onClose }: { open: boolean; onClose: () =
       contribution: contribution!,
       frequency: f.frequency,
       startDate: f.startDate,
-      adminFee: adminFee ?? 0,
+      adminFee: 0,
       graceDays: 0,
-      status: f.status || undefined,
     });
     setBusy(false);
     if (r.ok) {
@@ -130,29 +120,9 @@ export function GroupFormModal({ open, onClose }: { open: boolean; onClose: () =
         <Field label="Start Date" required error={errors.startDate}>
           <Input type="date" value={f.startDate} onChange={set("startDate")} invalid={!!errors.startDate} />
         </Field>
-        <Field label="Group Status">
-          <Select value={f.status} onChange={set("status")} aria-label="Group Status">
-            <option value="">Automatic</option>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </Select>
-        </Field>
         <Field label="Group Description" className="sm:col-span-2">
           <Textarea value={f.description} onChange={set("description")} maxLength={300} className="min-h-14" />
         </Field>
-        <div className="sm:col-span-2">
-          <button type="button" onClick={() => setShowMore((x) => !x)} aria-expanded={showMore} className="inline-flex items-center gap-1 text-[13px] font-medium text-primary-700 hover:underline">
-            <ChevronDown className={`size-4 transition-transform ${showMore ? "rotate-180" : ""}`} /> Admin fee (optional)
-          </button>
-        </div>
-        {showMore && (
-          <Field label="Admin fee per payout" error={errors.adminFee}>
-            <MoneyInput value={f.adminFee} onChange={set("adminFee")} invalid={!!errors.adminFee} />
-          </Field>
-        )}
         <button type="submit" hidden />
       </form>
 

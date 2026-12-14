@@ -1,13 +1,13 @@
 "use client";
 
-import { AlertTriangle, ArrowLeftRight, BadgeCheck, HandCoins, RotateCcw, Tag, UserCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, BadgeCheck, HandCoins, RotateCcw, Tag } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { saleBlockers, takeoverContributions } from "@/lib/domain";
 import { centsToInput, formatDate, formatPeso, parsePeso, todayISO } from "@/lib/format";
 import { useData } from "@/lib/store";
 import type { ID, PaymentMethod, SlotSale } from "@/lib/types";
 import { Modal } from "@/components/ui/modal";
-import { Avatar, Button, Callout, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui/primitives";
+import { Avatar, Button, Callout, Checkbox, Field, Input, MoneyInput, Select, Textarea } from "@/components/ui/primitives";
 import { PersonPicker } from "./person-picker";
 
 function SlotSummaryBox({ slotId, transferDate }: { slotId: ID; transferDate: string }) {
@@ -34,7 +34,7 @@ function SlotSummaryBox({ slotId, transferDate }: { slotId: ID; transferDate: st
           <dd className="font-medium text-ink">{formatDate(po.scheduledDate)}</dd>
         </div>
         <div>
-          <dt className="text-muted">Buyer takes over</dt>
+          <dt className="text-muted">Seller still pays</dt>
           <dd className="num font-medium text-ink">
             {takeover.length} period(s) · {formatPeso(takeoverTotal)}
           </dd>
@@ -47,13 +47,29 @@ function SlotSummaryBox({ slotId, transferDate }: { slotId: ID; transferDate: st
   );
 }
 
-/* ------------------------------------------------------------ List slot --- */
+/* ------------------------------------------------------------ Sell slot --- */
 
-export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; onClose: () => void; presetSlotId?: ID }) {
+/** One form for the whole sale: slot, price, buyer, the buyer's payment and the seller's proceeds. */
+export function SellSlotModal({
+  open,
+  onClose,
+  presetSlotId,
+  onAddPerson,
+}: {
+  open: boolean;
+  onClose: () => void;
+  presetSlotId?: ID;
+  onAddPerson?: (onCreated: (id: ID) => void) => void;
+}) {
   const data = useData();
   const [slotId, setSlotId] = useState<ID | null>(null);
   const [price, setPrice] = useState("");
-  const [step, setStep] = useState<"form" | "review">("form");
+  const [buyer, setBuyer] = useState<ID | null>(null);
+  const [buyerPaid, setBuyerPaid] = useState(true);
+  const [sellerPaid, setSellerPaid] = useState(false);
+  const [date, setDate] = useState(todayISO());
+  const [method, setMethod] = useState<PaymentMethod>("GCash");
+  const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -62,7 +78,11 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
     if (!open) return;
     setSlotId(presetSlotId ?? null);
     setPrice("");
-    setStep("form");
+    setBuyer(null);
+    setBuyerPaid(true);
+    setSellerPaid(false);
+    setDate(todayISO());
+    setReference("");
     setErr(null);
   }, [open, presetSlotId]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -76,22 +96,30 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
 
   if (!data) return null;
   const { db, idx, actions } = data;
+  const slot = slotId ? idx.slot.get(slotId) : null;
   const blockers = slotId ? saleBlockers(db, idx, slotId) : [];
   const cents = parsePeso(price);
   const po = slotId ? idx.payoutBySlot.get(slotId) : null;
   const priceErr = price && (cents === null || cents <= 0) ? "Enter a valid price." : cents && po && cents > po.scheduledAmount ? "Cannot be more than the payout." : null;
+  const paidNow = !!buyer && buyerPaid;
+  const ready = !!slotId && blockers.length === 0 && !!cents && !priceErr && (!paidNow || !!date);
+  const label = !buyer ? "List as Available" : !buyerPaid ? "Reserve for buyer" : "Sell slot";
+  const buyerName = buyer ? idx.person.get(buyer)?.fullName : "";
+  const sellerName = slot?.holderId ? idx.person.get(slot.holderId)?.fullName : "";
 
   async function submit() {
     if (!slotId || !cents) return;
     setBusy(true);
     setErr(null);
-    const r = await actions.listSlot(slotId, cents);
+    const r = await actions.sellSlot(slotId, {
+      price: cents,
+      buyerId: buyer,
+      buyerPaid: paidNow ? { amount: cents, date, method, reference } : null,
+      sellerPaid: paidNow && sellerPaid ? { date, method } : null,
+    });
     setBusy(false);
     if (r.ok) onClose();
-    else {
-      setErr(r.error);
-      setStep("form");
-    }
+    else setErr(r.error);
   }
 
   return (
@@ -101,34 +129,22 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
       busy={busy}
       size="lg"
       icon={Tag}
-      title={step === "review" ? "Confirm listing" : "Sell this Slot"}
-      description="The payout slot is sold, not the person. The buyer takes the payout and every remaining contribution of the slot."
+      title="Sell a Slot"
       footer={
-        step === "form" ? (
-          <>
-            <Button variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button onClick={() => setStep("review")} disabled={!slotId || blockers.length > 0 || !cents || !!priceErr}>
-              Review listing
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" onClick={() => setStep("form")} disabled={busy}>
-              Edit
-            </Button>
-            <Button onClick={submit} loading={busy} loadingText="Listing…">
-              List as Available
-            </Button>
-          </>
-        )
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={!ready} loading={busy} loadingText="Saving…">
+            {label}
+          </Button>
+        </>
       }
     >
       {!slotId ? (
-        <Field label="Choose an eligible slot" required hint="Only slots that pass every eligibility rule are shown.">
+        <Field label="Choose a slot to sell" required>
           {eligible.length === 0 ? (
-            <Callout tone="info">No slot is eligible right now.</Callout>
+            <Callout tone="info">No slot can be sold right now.</Callout>
           ) : (
             <div className="scroll-thin max-h-80 overflow-y-auto rounded-lg border border-line">
               {eligible.map((s) => {
@@ -139,7 +155,7 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{idx.person.get(s.holderId!)!.fullName}</span>
                       <span className="block truncate text-xs text-muted">
-                        {idx.group.get(s.groupId)!.name} · position {s.position} · pays {formatDate(p.scheduledDate)}
+                        {idx.group.get(s.groupId)!.name} · position {s.position} · payout {formatDate(p.scheduledDate)}
                       </span>
                     </span>
                     <span className="num text-sm">{formatPeso(p.scheduledAmount)}</span>
@@ -151,7 +167,12 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
         </Field>
       ) : (
         <div className="space-y-4">
-          <SlotSummaryBox slotId={slotId} transferDate={todayISO()} />
+          <SlotSummaryBox slotId={slotId} transferDate={date || todayISO()} />
+          {!presetSlotId && (
+            <button className="text-[13px] text-primary-700 hover:underline" onClick={() => setSlotId(null)} disabled={busy}>
+              Choose a different slot
+            </button>
+          )}
           {blockers.length > 0 ? (
             <Callout tone="error" icon={AlertTriangle} title="This slot cannot be sold">
               <ul className="list-disc pl-4">
@@ -160,17 +181,45 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
                 ))}
               </ul>
             </Callout>
-          ) : step === "form" ? (
-            <Field label="Selling price" required error={priceErr} hint={po ? `Buyer pays this to you now; they receive ${formatPeso(po.scheduledAmount)} on the payout date.` : undefined}>
-              <MoneyInput value={price} onChange={(e) => setPrice(e.target.value)} invalid={!!priceErr} data-autofocus />
-            </Field>
           ) : (
-            <Callout tone="info">List for {formatPeso(cents ?? 0)}?</Callout>
-          )}
-          {!presetSlotId && step === "form" && (
-            <button className="text-[13px] text-primary-700 hover:underline" onClick={() => setSlotId(null)}>
-              Choose a different slot
-            </button>
+            <>
+              <Field label="Selling price" required error={priceErr}>
+                <MoneyInput value={price} onChange={(e) => setPrice(e.target.value)} invalid={!!priceErr} data-autofocus />
+              </Field>
+              <Field label="Buyer (leave empty if there is no buyer yet)">
+                <PersonPicker value={buyer} onChange={setBuyer} exclude={slot?.holderId ? [slot.holderId] : []} onCreateNew={onAddPerson ? () => onAddPerson(setBuyer) : undefined} />
+              </Field>
+              {buyer && (
+                <div className="space-y-3 rounded-xl border border-line p-4">
+                  <Checkbox label={`${buyerName} has paid ${cents ? formatPeso(cents) : "the price"}`} checked={buyerPaid} onChange={(e) => setBuyerPaid(e.target.checked)} />
+                  {buyerPaid && (
+                    <>
+                      <div className="grid gap-4 sm:grid-cols-3">
+                        <Field label="Date" required>
+                          <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
+                        </Field>
+                        <Field label="Method" required>
+                          <Select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+                            {db.settings.paymentMethods.map((m) => (
+                              <option key={m}>{m}</option>
+                            ))}
+                          </Select>
+                        </Field>
+                        <Field label="Reference number">
+                          <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={60} />
+                        </Field>
+                      </div>
+                      <Checkbox label={`I already gave ${sellerName} the ${cents ? formatPeso(cents) : "money"}`} checked={sellerPaid} onChange={(e) => setSellerPaid(e.target.checked)} />
+                    </>
+                  )}
+                </div>
+              )}
+              {buyer && buyerPaid && (
+                <Callout tone="info">
+                  {buyerName} receives the payout{po ? ` of ${formatPeso(po.scheduledAmount)} on ${formatDate(po.scheduledDate)}` : ""}. {sellerName} keeps paying the contributions.
+                </Callout>
+              )}
+            </>
           )}
           {err && (
             <Callout tone="error" icon={AlertTriangle}>
@@ -183,90 +232,53 @@ export function SellSlotModal({ open, onClose, presetSlotId }: { open: boolean; 
   );
 }
 
-/* -------------------------------------------------------------- Reserve --- */
+/* ---------------------------------------------------------- Finish sale --- */
 
-export function ReserveModal({ sale, onClose, onAddPerson }: { sale: SlotSale | null; onClose: () => void; onAddPerson: () => void }) {
+/** For a slot listed earlier: pick the buyer and, if they paid, record it in the same form. */
+export function FinishSaleModal({ sale, onClose, onAddPerson }: { sale: SlotSale | null; onClose: () => void; onAddPerson: (onCreated: (id: ID) => void) => void }) {
   const data = useData();
   const [buyer, setBuyer] = useState<ID | null>(null);
-  const [busy, setBusy] = useState(false);
-  /* eslint-disable-next-line react-hooks/set-state-in-effect */
-  useEffect(() => setBuyer(null), [sale?.id]);
-  if (!data) return null;
-  return (
-    <Modal
-      open={!!sale}
-      onClose={onClose}
-      busy={busy}
-      icon={UserCheck}
-      title="Reserve for a buyer"
-      description="Pick or create the buyer in People. Status becomes Reserved until their payment is recorded."
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!buyer}
-            loading={busy}
-            loadingText="Reserving…"
-            onClick={async () => {
-              setBusy(true);
-              const r = await data.actions.reserveSale(sale!.id, buyer!);
-              setBusy(false);
-              if (r.ok) onClose();
-            }}
-          >
-            Reserve slot
-          </Button>
-        </>
-      }
-    >
-      {sale && <PersonPicker value={buyer} onChange={setBuyer} exclude={[sale.sellerId]} onCreateNew={onAddPerson} autoFocus />}
-    </Modal>
-  );
-}
-
-/* ------------------------------------------------------ Record & Transfer --- */
-
-export function TransferModal({ sale, onClose }: { sale: SlotSale | null; onClose: () => void }) {
-  const data = useData();
+  const [buyerPaid, setBuyerPaid] = useState(true);
+  const [sellerPaid, setSellerPaid] = useState(false);
   const [date, setDate] = useState(todayISO());
-  const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("GCash");
   const [reference, setReference] = useState("");
-  const [step, setStep] = useState<"form" | "review">("form");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   /* eslint-disable react-hooks/set-state-in-effect -- reset when opened */
   useEffect(() => {
     if (!sale) return;
+    setBuyer(sale.buyerId);
+    setBuyerPaid(true);
+    setSellerPaid(false);
     setDate(todayISO());
-    setAmount(centsToInput(sale.price));
     setReference("");
-    setStep("form");
     setErr(null);
   }, [sale]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!data || !sale) return <Modal open={false} onClose={onClose} title="" />;
   const { idx, actions } = data;
-  const buyer = idx.person.get(sale.buyerId ?? "");
-  const seller = idx.person.get(sale.sellerId);
-  const cents = parsePeso(amount);
+  const buyerName = buyer ? idx.person.get(buyer)?.fullName : "";
+  const sellerName = idx.person.get(sale.sellerId)?.fullName;
+  const po = idx.payoutBySlot.get(sale.slotId);
   const blockers = saleBlockers(data.db, idx, sale.slotId, sale.id);
+  const reserved = sale.status === "Reserved";
+  const ready = !!buyer && (!buyerPaid || !!date) && blockers.length === 0 && (buyerPaid || !reserved);
 
   async function submit() {
-    if (cents === null) return;
+    if (!buyer) return;
     setBusy(true);
     setErr(null);
-    const r = await actions.recordTransfer(sale!.id, { amount: cents, date, method, reference });
+    const r = await actions.completeSale(sale!.id, {
+      buyerId: buyer,
+      buyerPaid: buyerPaid ? { amount: sale!.price, date, method, reference } : null,
+      sellerPaid: buyerPaid && sellerPaid ? { date, method } : null,
+    });
     setBusy(false);
     if (r.ok) onClose();
-    else {
-      setErr(r.error);
-      setStep("form");
-    }
+    else setErr(r.error);
   }
 
   return (
@@ -276,64 +288,66 @@ export function TransferModal({ sale, onClose }: { sale: SlotSale | null; onClos
       busy={busy}
       size="lg"
       icon={ArrowLeftRight}
-      title={step === "review" ? "Confirm Record & Transfer" : "Record buyer payment & transfer"}
-      description="The system re-checks eligibility, then makes the buyer the slot holder."
+      title={reserved ? "Record buyer payment" : "Add buyer"}
       footer={
-        step === "form" ? (
-          <>
-            <Button variant="secondary" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button onClick={() => setStep("review")} disabled={cents === null || cents !== sale.price || !date || blockers.length > 0}>
-              Review transfer
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" onClick={() => setStep("form")} disabled={busy}>
-              Edit
-            </Button>
-            <Button onClick={submit} loading={busy} loadingText="Transferring…" icon={ArrowLeftRight}>
-              Record &amp; Transfer
-            </Button>
-          </>
-        )
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={!ready} loading={busy} loadingText="Saving…">
+            {buyerPaid ? "Sell slot" : "Reserve for buyer"}
+          </Button>
+        </>
       }
     >
       <div className="space-y-4">
         <SlotSummaryBox slotId={sale.slotId} transferDate={date || todayISO()} />
         {blockers.length > 0 && (
-          <Callout tone="error" icon={AlertTriangle} title="Eligibility re-check failed">
+          <Callout tone="error" icon={AlertTriangle} title="This slot cannot be sold">
             {blockers.join(" ")}
           </Callout>
         )}
-        {step === "form" ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Amount received from buyer" required hint={`Must equal the selling price, ${formatPeso(sale.price)}.`} error={cents !== null && cents !== sale.price ? "Does not match the selling price." : null}>
-              <MoneyInput value={amount} onChange={(e) => setAmount(e.target.value)} invalid={cents !== null && cents !== sale.price} />
-            </Field>
-            <Field label="Date received" required>
-              <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
-            </Field>
-            <Field label="Method" required>
-              <Select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-                {data.db.settings.paymentMethods.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Reference number">
-              <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={60} />
-            </Field>
-          </div>
+        {reserved ? (
+          <p className="text-sm">
+            Buyer: <strong>{buyerName}</strong> · price <strong>{formatPeso(sale.price)}</strong>
+          </p>
         ) : (
-          <Callout tone="warning" icon={AlertTriangle} title="This changes who receives the payout">
-            <strong>{buyer?.fullName}</strong> becomes the holder and pays every contribution due from {formatDate(date)}.{" "}
-            <strong>{seller?.fullName}</strong> stops owing future contributions on this slot; their earlier payments stay under their name. Seller proceeds of {formatPeso(sale.price)} will show as not yet paid until you mark them paid.
+          <Field label="Buyer" required>
+            <PersonPicker value={buyer} onChange={setBuyer} exclude={[sale.sellerId]} onCreateNew={() => onAddPerson(setBuyer)} />
+          </Field>
+        )}
+        {buyer && (
+          <div className="space-y-3 rounded-xl border border-line p-4">
+            {!reserved && <Checkbox label={`${buyerName} has paid ${formatPeso(sale.price)}`} checked={buyerPaid} onChange={(e) => setBuyerPaid(e.target.checked)} />}
+            {buyerPaid && (
+              <>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Field label="Date" required>
+                    <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
+                  </Field>
+                  <Field label="Method" required>
+                    <Select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+                      {data.db.settings.paymentMethods.map((m) => (
+                        <option key={m}>{m}</option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Reference number">
+                    <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={60} />
+                  </Field>
+                </div>
+                <Checkbox label={`I already gave ${sellerName} the ${formatPeso(sale.price)}`} checked={sellerPaid} onChange={(e) => setSellerPaid(e.target.checked)} />
+              </>
+            )}
+          </div>
+        )}
+        {buyer && buyerPaid && (
+          <Callout tone="info">
+            {buyerName} receives the payout{po ? ` of ${formatPeso(po.scheduledAmount)} on ${formatDate(po.scheduledDate)}` : ""}. {sellerName} keeps paying the contributions.
           </Callout>
         )}
         {err && (
-          <Callout tone="error" icon={AlertTriangle} title="Transfer blocked">
+          <Callout tone="error" icon={AlertTriangle}>
             {err}
           </Callout>
         )}
@@ -365,7 +379,7 @@ export function SellerPaidModal({ sale, onClose }: { sale: SlotSale | null; onCl
       busy={busy}
       icon={HandCoins}
       title="Mark Seller Paid"
-      description={sale ? `Confirm you sent ${formatPeso(sale.price)} to ${seller?.fullName}. This records a Seller proceeds (out) ledger entry.` : undefined}
+      description={sale ? `You gave ${formatPeso(sale.price)} to ${seller?.fullName}.` : undefined}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
@@ -382,7 +396,7 @@ export function SellerPaidModal({ sale, onClose }: { sale: SlotSale | null; onCl
               if (r.ok) onClose();
             }}
           >
-            Confirm seller paid
+            Mark Seller Paid
           </Button>
         </>
       }
@@ -408,38 +422,42 @@ export function SellerPaidModal({ sale, onClose }: { sale: SlotSale | null; onCl
 
 /* ------------------------------------------------------ Reverse transfer --- */
 
+/** Undo a sale: refund the buyer, take back the seller's proceeds, return the slot. Amounts are filled in for you. */
 export function ReverseModal({ sale, onClose }: { sale: SlotSale | null; onClose: () => void }) {
   const data = useData();
   const [reason, setReason] = useState("");
   const [refund, setRefund] = useState("");
   const [repaid, setRepaid] = useState("0");
+  const [editAmounts, setEditAmounts] = useState(false);
   const [date, setDate] = useState(todayISO());
   const [method, setMethod] = useState<PaymentMethod>("GCash");
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  // 5-second countdown before the final Reverse button can be clicked
+  // 5-second countdown before the Reverse button can be clicked
   const [left, setLeft] = useState(0);
   useEffect(() => {
-    if (!confirm) return;
+    if (!sale) return;
     const t = setInterval(() => setLeft((n) => (n > 0 ? n - 1 : 0)), 1000);
     return () => clearInterval(t);
-  }, [confirm]);
+  }, [sale]);
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!sale) return;
     setReason("");
     setRefund(centsToInput(sale.price));
     setRepaid(sale.sellerPaid ? centsToInput(sale.price) : "0");
+    setEditAmounts(false);
     setDate(todayISO());
-    setConfirm(false);
     setErr(null);
+    setLeft(5);
   }, [sale]);
   /* eslint-enable react-hooks/set-state-in-effect */
   if (!data) return null;
   const refundC = parsePeso(refund);
   const repaidC = parsePeso(repaid || "0");
-  const valid = reason.trim().length >= 10 && refundC !== null && repaidC !== null;
+  const valid = reason.trim().length >= 5 && refundC !== null && repaidC !== null && !!date;
+  const buyer = sale ? data.idx.person.get(sale.buyerId ?? "")?.fullName : "";
+  const seller = sale ? data.idx.person.get(sale.sellerId)?.fullName : "";
   return (
     <Modal
       open={!!sale}
@@ -449,78 +467,74 @@ export function ReverseModal({ sale, onClose }: { sale: SlotSale | null; onClose
       icon={RotateCcw}
       tone="danger"
       title="Reverse Transfer"
-      description="No automatic undo. Record the refund to the buyer and the seller's repayment first. The original member becomes holder again only after the money is settled."
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          {confirm ? (
-            <Button
-              variant="danger"
-              loading={busy}
-              loadingText="Reversing…"
-              disabled={left > 0}
-              onClick={async () => {
-                setBusy(true);
-                setErr(null);
-                const r = await data.actions.reverseTransfer(sale!.id, { reason, refund: refundC!, repaid: repaidC!, date, method });
-                setBusy(false);
-                if (r.ok) onClose();
-                else {
-                  setErr(r.error);
-                  setConfirm(false);
-                }
-              }}
-            >
-              {left > 0 ? `Yes, reverse transfer (${left}s)` : "Yes, reverse transfer"}
-            </Button>
-          ) : (
-            <Button
-              variant="outline-danger"
-              disabled={!valid}
-              onClick={() => {
-                setLeft(5);
-                setConfirm(true);
-              }}
-            >
-              Continue
-            </Button>
-          )}
+          <Button
+            variant="danger"
+            loading={busy}
+            loadingText="Reversing…"
+            disabled={!valid || left > 0}
+            onClick={async () => {
+              setBusy(true);
+              setErr(null);
+              const r = await data.actions.reverseTransfer(sale!.id, { reason, refund: refundC!, repaid: repaidC!, date, method });
+              setBusy(false);
+              if (r.ok) onClose();
+              else setErr(r.error);
+            }}
+          >
+            {left > 0 ? `Reverse transfer (${left}s)` : "Reverse transfer"}
+          </Button>
         </>
       }
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Reason for reversal" required className="sm:col-span-2" hint="At least 10 characters. Kept in the audit log.">
-          <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} data-autofocus />
-        </Field>
-        <Field label="Refund to buyer" required hint="Selling price plus any contributions the client agrees to return.">
-          <MoneyInput value={refund} onChange={(e) => setRefund(e.target.value)} />
-        </Field>
-        <Field label="Repaid by seller" required={!!sale?.sellerPaid} hint={sale?.sellerPaid ? "Seller proceeds were already paid out." : "Seller proceeds were not paid yet."}>
-          <MoneyInput value={repaid} onChange={(e) => setRepaid(e.target.value)} />
-        </Field>
-        <Field label="Settlement date" required>
-          <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
-        </Field>
-        <Field label="Method" required>
-          <Select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-            {data.db.settings.paymentMethods.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </Select>
-        </Field>
+      <div className="space-y-4">
+        <Callout tone="error" icon={AlertTriangle}>
+          {buyer} gets back {formatPeso(refundC ?? 0)}
+          {(repaidC ?? 0) > 0 ? `, ${seller} returns ${formatPeso(repaidC ?? 0)}` : ""}, and the slot goes back to {seller}.
+          {!editAmounts && (
+            <>
+              {" "}
+              <button className="font-medium underline" onClick={() => setEditAmounts(true)}>
+                Change amounts
+              </button>
+            </>
+          )}
+        </Callout>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Reason" required className="sm:col-span-2">
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} data-autofocus />
+          </Field>
+          {editAmounts && (
+            <>
+              <Field label="Refund to buyer" required>
+                <MoneyInput value={refund} onChange={(e) => setRefund(e.target.value)} />
+              </Field>
+              <Field label="Returned by seller" required>
+                <MoneyInput value={repaid} onChange={(e) => setRepaid(e.target.value)} />
+              </Field>
+            </>
+          )}
+          <Field label="Date" required>
+            <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="Method" required>
+            <Select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+              {data.db.settings.paymentMethods.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        {err && (
+          <Callout tone="error" icon={AlertTriangle}>
+            {err}
+          </Callout>
+        )}
       </div>
-      {confirm && (
-        <Callout tone="error" icon={AlertTriangle} className="mt-4" title="Please confirm">
-          This records a refund of {formatPeso(refundC ?? 0)} and a seller repayment of {formatPeso(repaidC ?? 0)}, then returns the slot to the original member. Exact refund rules are still to be confirmed with the client.
-        </Callout>
-      )}
-      {err && (
-        <Callout tone="error" icon={AlertTriangle} className="mt-4">
-          {err}
-        </Callout>
-      )}
     </Modal>
   );
 }

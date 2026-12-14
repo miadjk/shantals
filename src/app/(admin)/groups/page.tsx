@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarClock, CalendarDays, Plus, UsersRound } from "lucide-react";
+import { CalendarDays, Plus, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useFlows } from "@/components/flows/flows-provider";
@@ -9,6 +9,7 @@ import { Sk, StatCardSkeleton } from "@/components/ui/skeleton";
 import { calcGroup } from "@/lib/domain";
 import { formatDate, formatPeso } from "@/lib/format";
 import { useData } from "@/lib/store";
+import { SectionTabs } from "@/components/layout/section-tabs";
 import type { GroupStoredStatus } from "@/lib/types";
 
 type Filter = "all" | GroupStoredStatus;
@@ -67,18 +68,13 @@ export default function GroupsPage() {
         title="Paluwagan Management"
         actions={
           <>
-          <Link
-            href="/payouts"
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-white px-3.5 text-sm text-ink transition hover:bg-slate-50"
-          >
-            <CalendarClock className="size-4 text-muted" /> Payout Schedule
-          </Link>
           <Button icon={Plus} onClick={() => flows.newGroup()}>
             Create Paluwagan Group
           </Button>
           </>
         }
       />
+      <SectionTabs section="groups" />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <Tabs
           value={filter}

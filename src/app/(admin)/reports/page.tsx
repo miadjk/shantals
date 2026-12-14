@@ -413,7 +413,7 @@ function BentaReport({ from, to, group, person }: { from: string; to: string; gr
   const sum = (cat: string) =>
     db.ledger.filter((e) => !e.voided && !e.reverses && e.category === cat && sales.some((s) => s.slotId === e.slotId) && inRange(e, from || undefined, to || undefined)).reduce((a, e) => a + e.amount, 0);
   const buyerContrib = db.ledger
-    .filter((e) => !e.voided && !e.reverses && e.category === "Contribution" && sales.some((s) => s.slotId === e.slotId && s.buyerId === e.personId && (s.status === "Transferred" || s.status === "Completed")) && inRange(e, from || undefined, to || undefined))
+    .filter((e) => !e.voided && !e.reverses && e.category === "Contribution" && sales.some((s) => s.slotId === e.slotId && s.sellerId === e.personId && !!s.transferredAt && e.date >= s.transferredAt && (s.status === "Transferred" || s.status === "Completed")) && inRange(e, from || undefined, to || undefined))
     .reduce((a, e) => a + e.amount, 0);
   const toBuyers = db.payouts.filter((p) => p.release && sales.some((s) => s.slotId === p.slotId && s.buyerId === p.release!.recipientId)).reduce((a, p) => a + p.release!.amount, 0);
   const pending = sales.filter((s) => (s.status === "Transferred" || s.status === "Completed") && !s.sellerPaid).reduce((a, s) => a + s.price, 0);
@@ -423,7 +423,7 @@ function BentaReport({ from, to, group, person }: { from: string; to: string; gr
         items={[
           ["Slot purchase payments (in)", sum("Slot purchase"), "text-emerald-700"],
           ["Seller proceeds paid (out)", sum("Seller proceeds"), "text-red-600"],
-          ["Buyer contributions (in)", buyerContrib, "text-emerald-700"],
+          ["Seller contributions after sale (in)", buyerContrib, "text-emerald-700"],
           ["Payouts to buyers (out)", toBuyers, "text-red-600"],
         ]}
       />
