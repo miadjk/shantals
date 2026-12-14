@@ -29,6 +29,26 @@ export const defaultSettings: Settings = {
 const ADMIN = "Shaira (Admin)";
 const peso = (n: number): Cents => n * 100;
 
+/** Empty starting data: no members, groups or records, just the default settings. */
+export function createEmpty(): DB {
+  return {
+    people: [],
+    groups: [],
+    slots: [],
+    contributions: [],
+    payments: [],
+    payouts: [],
+    sales: [],
+    ledger: [],
+    audit: [],
+    eventAlerts: [],
+    alertStates: {},
+    readNotifications: [],
+    settings: { ...defaultSettings },
+  };
+}
+
+/** Sample data for demos. Not loaded by the app; swap createEmpty for this in store.tsx to bring it back. */
 export function createSeed(): DB {
   const today = todayISO();
   let n = 0;

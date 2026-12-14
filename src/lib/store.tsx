@@ -26,7 +26,7 @@ import {
 } from "./domain";
 import { daysBetween, formatDate, formatPeso, todayISO } from "./format";
 import { addMemberSlot, newId, resyncGroup } from "./records";
-import { createSeed } from "./seed";
+import { createEmpty } from "./seed";
 import type {
   Alert,
   AuditLog,
@@ -135,7 +135,7 @@ function useStoreValue() {
     if (ref.current) return;
     await wait(650); // simulated initial fetch: skeletons show during this
     if (ref.current) return;
-    const seed = createSeed();
+    const seed = createEmpty();
     seed.audit.unshift(...pendingAudit.current);
     pendingAudit.current = [];
     ref.current = seed;

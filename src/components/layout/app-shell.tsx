@@ -252,7 +252,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </main>
         <footer className="no-print px-6 pb-5 text-center text-[11px] text-slate-400">
-          Frontend preview · demo data held in memory only, resets on reload
+          Frontend preview · data is held in memory only and resets on reload
         </footer>
       </div>
     </div>
